@@ -75,9 +75,6 @@ bind_group_layout: wgpu.BindGroupLayout,
 render_pipeline: wgpu.RenderPipeline,
 
 vertex_buffer: wgpu.Buffer,
-vertex_count: u32,
-
-index_count: u32,
 
 depth_texture: wgpu.Texture,
 depth_texture_view: wgpu.TextureView,
@@ -225,13 +222,13 @@ pub fn init(options: InitOptions, allocator: Allocator, io: std.Io) !*Core {
     const render_pipeline = try createRenderPipeline(color_target, shader_module, bind_group_layout, device);
     log.info("Render pipeline created", .{});
 
-    const vertex_buffer, const vertex_count: u32 = init: {
+    const vertex_buffer = init: {
         const vertex_buffer = try device.createBuffer(.{
             .size = vertices.len * @sizeOf(Vertex),
             .usage = .{ .copy_dst = true, .vertex = true },
         });
         queue.writeBuffer(Vertex, vertex_buffer, 0, vertices);
-        break :init .{ vertex_buffer, @intCast(vertices.len) };
+        break :init vertex_buffer;
     };
     log.info("Vertex buffer created", .{});
 
@@ -246,8 +243,6 @@ pub fn init(options: InitOptions, allocator: Allocator, io: std.Io) !*Core {
         .bind_group_layout = bind_group_layout,
         .render_pipeline = render_pipeline,
         .vertex_buffer = vertex_buffer,
-        .vertex_count = vertex_count,
-        .index_count = @intCast(vertices.len),
 
         .texture = texture,
         .depth_texture = depth_texture,
@@ -362,7 +357,8 @@ pub fn tick(core: *Core, scene_options: SceneOptions, ui_draw: ?UiDraw) !void {
     render_pass.setVertexBuffer(0, core.vertex_buffer, 0, core.vertex_buffer.size);
 
     render_pass.setBindGroup(0, core.bind_group, &.{0});
-    render_pass.draw(core.vertex_count, 1, 0, 0);
+    const vertex_count: u32 = @intCast(core.vertex_buffer.size / @sizeOf(Vertex));
+    render_pass.draw(vertex_count, 1, 0, 0);
 
     // Let the caller draw its UI inside this pass. Pass the actual target size:
     // after a resize the window may report a size that does not match the
