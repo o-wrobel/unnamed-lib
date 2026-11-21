@@ -205,26 +205,9 @@ pub fn init(options: InitOptions, allocator: Allocator, io: std.Io) !*Core {
     const bind_group = try bind_thing.toApi(bind_group_layout, device, allocator);
     log.info("Bind group created", .{});
 
-    // Get native window handle and create a wgpu surface
-    var source = wgpu.c.WGPUSurfaceSourceWaylandSurface{
-        .chain = .{
-            .next = null,
-            .sType = wgpu.c.WGPUSType_SurfaceSourceWaylandSurface,
-        },
-        .display = glfw.getWaylandDisplay() orelse @panic("No Wayland display"),
-        .surface = glfw.getWaylandWindow(window) orelse @panic("No Wayland surface"),
-    };
-
-    const surface_desc = wgpu.c.WGPUSurfaceDescriptor{
-        .nextInChain = @ptrCast(&source.chain),
-        .label = .{ .data = "Surface", .length = "Surface".len },
-    };
-
-    var surface = try instance.createSurface(&surface_desc);
-
+    var surface = try createSurface(instance, window);
     const surface_capabilities = try surface.getCapabilities(adapter.adapter);
     const surface_format = surface_capabilities.formats[0];
-
     const window_size = window.getFramebufferSize();
     surface.configure(.{
         .width = @intCast(window_size[0]),
@@ -233,44 +216,13 @@ pub fn init(options: InitOptions, allocator: Allocator, io: std.Io) !*Core {
         .usage = .{ .render_attachment = true }, // The surface is a target for a render pass
         .device = device,
     });
-    const render_pipeline = init: {
-        const blend_state: wgpu.RenderPipeline.BlendState = .{};
-        const color_target: wgpu.RenderPipeline.ColorTargetState = .{
-            .format = (try surface.getCapabilities(adapter.adapter)).formats[0],
-            .blend = blend_state,
-            .write_mask = .all,
-        };
 
-        const layout = try device.createPipelineLayout("My pipeline layout", &.{bind_group_layout}, 0);
-
-        break :init try device.createRenderPipeline(.{
-            .label = "My render pipeline",
-            .primitive = .{
-                .topology = .triangle_list,
-                .strip_index_format = .undefined,
-                .front_face = .ccw,
-                .cull_mode = .none,
-            },
-            .vertex = .{
-                .module = shader_module,
-                .entry_point = "vs_main",
-                .buffers = &.{Vertex.buffer_layout},
-            },
-            .fragment = .{
-                .module = shader_module,
-                .entry_point = "fs_main",
-                .targets = &.{color_target}, // Only one target for only one output color attachment
-            },
-            .layout = layout,
-            .depth_stencil = .{
-                .depth_compare = .less,
-                .depth_write_enabled = true,
-                .format = .depth24_plus,
-                .stencil_read_mask = 0,
-                .stencil_write_mask = 0,
-            },
-        });
+    const color_target: wgpu.RenderPipeline.ColorTargetState = .{
+        .format = surface_format,
+        .blend = .{},
+        .write_mask = .all,
     };
+    const render_pipeline = try createRenderPipeline(color_target, shader_module, bind_group_layout, device);
     log.info("Render pipeline created", .{});
 
     const vertex_buffer, const vertex_count: u32 = init: {
@@ -310,9 +262,6 @@ pub fn init(options: InitOptions, allocator: Allocator, io: std.Io) !*Core {
     window.setUserPointer(core);
     _ = window.setFramebufferSizeCallback(&onWindowResizeCallback);
 
-    // The depth texture was created on the worker with the *requested* size;
-    // the actual framebuffer can differ (HiDPI). The depth attachment must
-    // match the surface size, so recreate it when they disagree.
     const framebuffer_w: u32 = @intCast(window_size[0]);
     const framebuffer_h: u32 = @intCast(window_size[1]);
     if (framebuffer_w != window_width or framebuffer_h != window_height)
@@ -444,21 +393,6 @@ pub const Image = struct {
     }
 };
 const TextureAndView = struct { wgpu.Texture, wgpu.TextureView };
-const GpuState = struct {
-    queue: wgpu.Queue,
-
-    texture: TextureAndView,
-    normal_texture: wgpu.Texture,
-    depth: TextureAndView,
-
-    bind_group: wgpu.BindGroup,
-    bind_group_layout: wgpu.BindGroupLayout,
-
-    shader: wgpu.ShaderModule,
-    uniform_buffer: wgpu.Buffer,
-    lighting_uniform_buffer: wgpu.Buffer,
-};
-
 pub const BindGroup = struct {
     entries: []const Entry,
     label: []const u8 = "",
@@ -503,6 +437,61 @@ pub const BindGroup = struct {
         sampler: wgpu.Sampler,
     };
 };
+
+fn createRenderPipeline(
+    color_target: wgpu.RenderPipeline.ColorTargetState,
+    shader: wgpu.ShaderModule,
+    bind_group_layout: wgpu.BindGroupLayout,
+    device: wgpu.Device,
+) !wgpu.RenderPipeline {
+    const layout = try device.createPipelineLayout("My pipeline layout", &.{bind_group_layout}, 0);
+
+    return try device.createRenderPipeline(.{
+        .label = "My render pipeline",
+        .primitive = .{
+            .topology = .triangle_list,
+            .strip_index_format = .undefined,
+            .front_face = .ccw,
+            .cull_mode = .none,
+        },
+        .vertex = .{
+            .module = shader,
+            .entry_point = "vs_main",
+            .buffers = &.{Vertex.buffer_layout},
+        },
+        .fragment = .{
+            .module = shader,
+            .entry_point = "fs_main",
+            .targets = &.{color_target}, // Only one target for only one output color attachment
+        },
+        .layout = layout,
+        .depth_stencil = .{
+            .depth_compare = .less,
+            .depth_write_enabled = true,
+            .format = .depth24_plus,
+            .stencil_read_mask = 0,
+            .stencil_write_mask = 0,
+        },
+    });
+}
+
+fn createSurface(instance: wgpu.Instance, window: *Window) !wgpu.Surface {
+    var source = wgpu.c.WGPUSurfaceSourceWaylandSurface{
+        .chain = .{
+            .next = null,
+            .sType = wgpu.c.WGPUSType_SurfaceSourceWaylandSurface,
+        },
+        .display = glfw.getWaylandDisplay() orelse @panic("No Wayland display"),
+        .surface = glfw.getWaylandWindow(window) orelse @panic("No Wayland surface"),
+    };
+
+    const surface_desc = wgpu.c.WGPUSurfaceDescriptor{
+        .nextInChain = @ptrCast(&source.chain),
+        .label = .{ .data = "Surface", .length = "Surface".len },
+    };
+
+    return try instance.createSurface(&surface_desc);
+}
 
 fn initDepthTexture(surface_width: u32, surface_height: u32, device: wgpu.Device) !TextureAndView {
     const depth_texture = try device.createTexture(.{
