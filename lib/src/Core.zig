@@ -18,6 +18,10 @@ const projectionTransform = math.projectionTransform;
 const Vec3f = math.Vec3f;
 
 const types = @import("types");
+const BindGroup = types.BindGroup;
+const Color = types.Color;
+const Image = types.Image;
+const TextureAndView = types.TextureAndView;
 
 const default = @import("defaults");
 const Uniform = default.Uniform;
@@ -377,62 +381,6 @@ pub fn tick(core: *Core, scene_options: SceneOptions, ui_draw: ?UiDraw) !void {
     target.view.deinit();
     _ = core.device.poll(false);
 }
-
-pub const Color = @Vector(3, f32);
-pub const Image = struct {
-    pixels: [][4]u8,
-    width: usize,
-    height: usize,
-
-    pub fn deinit(self: Image, allocator: Allocator) void {
-        allocator.free(self.pixels);
-    }
-};
-const TextureAndView = struct { wgpu.Texture, wgpu.TextureView };
-pub const BindGroup = struct {
-    entries: []const Entry,
-    label: []const u8 = "",
-
-    pub fn toApi(group: BindGroup, layout: wgpu.BindGroupLayout, device: wgpu.Device, allocator: Allocator) !wgpu.BindGroup {
-        const entries = try allocator.alloc(wgpu.BindGroup.Entry, group.entries.len);
-        defer allocator.free(entries);
-        for (group.entries, 0..) |e, i| {
-            const binding: u32 = @intCast(e.binding orelse i);
-            const wgpu_entry: wgpu.BindGroup.Entry = switch (e.resource) {
-                .buffer => |b| .{
-                    .binding = binding,
-                    .buffer = b.buffer,
-                    .size = b.size,
-                },
-                .texture => |t| .{
-                    .binding = binding,
-                    .texture_view = t,
-                },
-                .sampler => |s| .{
-                    .binding = binding,
-                    .sampler = s,
-                },
-            };
-            entries[i] = wgpu_entry;
-        }
-        return try device.createBindGroup(.{
-            .entries = entries,
-            .layout = layout,
-            .label = group.label,
-        });
-    }
-
-    pub const Entry = struct {
-        binding: ?u32 = null,
-        offset: u64 = 0,
-        resource: Resource,
-    };
-    pub const Resource = union(enum) {
-        buffer: struct { buffer: wgpu.Buffer, size: u32 },
-        texture: wgpu.TextureView,
-        sampler: wgpu.Sampler,
-    };
-};
 
 fn createRenderPipeline(
     color_target: wgpu.RenderPipeline.ColorTargetState,
