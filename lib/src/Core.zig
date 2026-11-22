@@ -57,216 +57,11 @@ pub const SceneOptions = struct {
 };
 
 pub const InitOptions = struct {
-    model_filename: []const u8,
-    texture_filename: []const u8,
     window_width: u32,
     window_height: u32,
-
-    bind_group_layout: types.BindGroupLayout,
 };
 
 const background_color: Color = .{ 0.1, 0.1, 0.1 };
-
-pub const Core = @This();
-window: *Window,
-allocator: Allocator,
-device: wgpu.Device,
-queue: wgpu.Queue,
-surface: wgpu.Surface,
-surface_format: wgpu.Texture.Format,
-bind_group: wgpu.BindGroup,
-bind_group_layout: wgpu.BindGroupLayout,
-render_pipeline: wgpu.RenderPipeline,
-
-depth_texture: wgpu.Texture,
-depth_texture_view: wgpu.TextureView,
-
-mesh: Mesh,
-
-texture: wgpu.Texture,
-
-normal_texture: wgpu.Texture,
-
-uniform_buffer: wgpu.Buffer,
-lighting_uniform_buffer: wgpu.Buffer,
-
-pub fn init(options: InitOptions, allocator: Allocator, io: std.Io) !*Core {
-    const texture_filename = options.texture_filename;
-    const model_filename = options.model_filename;
-    const window_width = options.window_width;
-    const window_height = options.window_height;
-
-    const parent_progress_node = std.Progress.start(io, .{ .root_name = "Initializing" });
-    defer log.info("Initialization finished", .{});
-
-    defer parent_progress_node.end();
-
-    const core = try allocator.create(Core);
-    errdefer allocator.destroy(core);
-
-    try stbi.init(allocator);
-
-    const instance = try wgpu.Instance.init(null);
-    defer instance.deinit();
-
-    const adapter = try instance.requestAdapterSync(.{});
-    defer adapter.deinit();
-
-    const device = try adapter.requestDeviceSync(.{
-        .label = "My device",
-        .uncaptured_error_callback = onUncapturedError,
-    });
-
-    log.info("Model loaded: \x1B[34m{s}", .{model_filename});
-
-    log.info("Initializing GLFW", .{});
-    try glfw.init();
-    glfw.windowHint(.client_api, .no_api);
-    glfw.windowHint(.resizable, true);
-    const window: *Window = try .create(
-        @intCast(window_width),
-        @intCast(window_height),
-        "Hello, GLFW!",
-        null,
-        null,
-    );
-    log.info("Window created", .{});
-
-    const queue = try device.getQueue();
-
-    const uniform_buffer = try device.createBuffer(.{
-        .size = 2 * uniform_stride,
-        .usage = .{ .copy_dst = true, .uniform = true },
-    });
-
-    const lighting_uniform_buffer = init: {
-        const lighting_uniform_buffer = try device.createBuffer(.{
-            .size = 2 * uniform_stride,
-            .usage = .{ .copy_dst = true, .uniform = true },
-        });
-        break :init lighting_uniform_buffer;
-    };
-
-    const shader_module: wgpu.ShaderModule = try .init(device.device, .{ .wgsl = default.shader });
-    log.info("Default shader loaded", .{});
-
-    const mip_level_count: u32 = 6;
-    const texture, const texture_view = try loadTextureFromFile(texture_filename, mip_level_count, device, allocator);
-    log.info("Texture loaded: \x1B[34m{s}", .{texture_filename});
-
-    const normal_texture_filename = "normals.jpg";
-    const normal_texture, const normal_texture_view = try loadTextureFromFile("normals.jpg", mip_level_count, device, allocator);
-    log.info("Normal map loaded: \x1B[34m{s}\x1B[0m", .{normal_texture_filename});
-
-    const depth_texture, const depth_texture_view = try initDepthTexture(window_width, window_height, device);
-
-    const sampler = try device.createSampler(.{
-        .label = "My sampler",
-
-        // Address modes specify how the texture is
-        // supposed to be displayed out of its bounds
-        .address_mode_u = .clamp_to_edge,
-        .address_mode_v = .clamp_to_edge,
-        .address_mode_w = .clamp_to_edge,
-
-        .mag_filter = .linear,
-        .min_filter = .linear,
-        .mipmap_filter = .linear,
-        .lod_min_clamp = 0,
-        .lod_max_clamp = mip_level_count,
-        .compare = .undefined,
-        .max_anisotropy = 1,
-    });
-
-    // Binding
-    const bind_group_layout = try options.bind_group_layout.toApi(device, allocator);
-
-    const bind_thing: BindGroup = .{
-        .entries = &.{
-            .{
-                .resource = .{ .buffer = .{
-                    .buffer = uniform_buffer,
-                    .size = @sizeOf(Uniform),
-                } },
-            },
-            .{ .resource = .{ .texture = texture_view } },
-            .{ .resource = .{ .texture = normal_texture_view } },
-            .{ .resource = .{ .sampler = sampler } },
-            .{
-                .resource = .{ .buffer = .{
-                    .buffer = lighting_uniform_buffer,
-                    .size = @sizeOf(LightingUniform),
-                } },
-            },
-        },
-        .label = "Bind group",
-    };
-    const bind_group = try bind_thing.toApi(bind_group_layout, device, allocator);
-    log.info("Bind group created", .{});
-
-    var surface = try createSurface(instance, window);
-    const surface_capabilities = try surface.getCapabilities(adapter.adapter);
-    const surface_format = surface_capabilities.formats[0];
-    const window_size = window.getFramebufferSize();
-    surface.configure(.{
-        .width = @intCast(window_size[0]),
-        .height = @intCast(window_size[1]),
-        .format = surface_format,
-        .usage = .{ .render_attachment = true }, // The surface is a target for a render pass
-        .device = device,
-    });
-
-    const color_target: wgpu.RenderPipeline.ColorTargetState = .{
-        .format = surface_format,
-        .blend = .{},
-        .write_mask = .all,
-    };
-    const render_pipeline = try createRenderPipeline(color_target, shader_module, bind_group_layout, device);
-    log.info("Render pipeline created", .{});
-
-    const file = try std.Io.Dir.cwd().openFile(io, model_filename, .{});
-    const file_length = try file.length(io);
-    var reader_buffer: [4096]u8 = undefined;
-    var reader = file.reader(io, &reader_buffer);
-    const vertex_file_data = try allocator.alloc(u8, file_length);
-    defer allocator.free(vertex_file_data);
-    try reader.interface.readSliceAll(vertex_file_data);
-
-    const mesh: Mesh = try .init(vertex_file_data, device, queue, allocator);
-
-    core.* = .{
-        .window = window,
-        .allocator = allocator,
-        .device = device,
-        .queue = queue,
-        .surface = surface,
-        .surface_format = surface_format,
-        .bind_group = bind_group,
-        .bind_group_layout = bind_group_layout,
-        .render_pipeline = render_pipeline,
-
-        .mesh = mesh,
-
-        .texture = texture,
-        .depth_texture = depth_texture,
-        .depth_texture_view = depth_texture_view,
-        .normal_texture = normal_texture,
-
-        .uniform_buffer = uniform_buffer,
-        .lighting_uniform_buffer = lighting_uniform_buffer,
-    };
-
-    // Hand the heap-allocated Device to GLFW so callbacks can reach it.
-    window.setUserPointer(core);
-    _ = window.setFramebufferSizeCallback(&onWindowResizeCallback);
-
-    const framebuffer_w: u32 = @intCast(window_size[0]);
-    const framebuffer_h: u32 = @intCast(window_size[1]);
-    if (framebuffer_w != window_width or framebuffer_h != window_height)
-        resizeWindow(core, framebuffer_w, framebuffer_h);
-
-    return core;
-}
 
 pub const Mesh = struct {
     vertices: []Vertex,
@@ -291,21 +86,243 @@ pub const Mesh = struct {
     }
 };
 
+pub const Pipeline = struct {
+    bind_group: wgpu.BindGroup,
+    bind_group_layout: wgpu.BindGroupLayout,
+    render_pipeline: wgpu.RenderPipeline,
+
+    depth_texture: wgpu.Texture,
+    depth_texture_view: wgpu.TextureView,
+
+    uniform_buffer: wgpu.Buffer,
+    lighting_uniform_buffer: wgpu.Buffer,
+
+    mesh: Mesh,
+    texture: wgpu.Texture,
+    normal_texture: wgpu.Texture,
+};
+
+pub const Core = @This();
+allocator: Allocator,
+window: *Window,
+device: wgpu.Device,
+queue: wgpu.Queue,
+surface: wgpu.Surface,
+surface_format: wgpu.Texture.Format,
+
+pipeline: ?Pipeline,
+
+pub fn init(options: InitOptions, allocator: Allocator) !*Core {
+    defer log.info("Initialization finished", .{});
+
+    const core = try allocator.create(Core);
+    errdefer allocator.destroy(core);
+
+    try stbi.init(allocator);
+
+    const instance = try wgpu.Instance.init(null);
+    defer instance.deinit();
+
+    const adapter = try instance.requestAdapterSync(.{});
+    defer adapter.deinit();
+
+    const device = try adapter.requestDeviceSync(.{
+        .label = "My devicpipeline.?.e",
+        .uncaptured_error_callback = onUncapturedError,
+    });
+
+    log.info("Initializing GLFW", .{});
+    try glfw.init();
+    glfw.windowHint(.client_api, .no_api);
+    glfw.windowHint(.resizable, true);
+    const window: *Window = try .create(
+        @intCast(options.window_width),
+        @intCast(options.window_height),
+        "Hello, GLFW!",
+        null,
+        null,
+    );
+    log.info("Window created", .{});
+
+    const queue = try device.getQueue();
+
+    var surface = try createSurface(instance, window);
+    const surface_capabilities = try surface.getCapabilities(adapter.adapter);
+    const surface_format = surface_capabilities.formats[0];
+    const window_size = window.getFramebufferSize();
+    surface.configure(.{
+        .width = @intCast(window_size[0]),
+        .height = @intCast(window_size[1]),
+        .format = surface_format,
+        .usage = .{ .render_attachment = true }, // The surface is a target for a render pass
+        .device = device,
+    });
+
+    core.* = .{
+        .allocator = allocator,
+        .window = window,
+        .device = device,
+        .queue = queue,
+        .surface = surface,
+        .surface_format = surface_format,
+        .pipeline = null,
+    };
+
+    // Hand the heap-allocated Device to GLFW so callbacks can reach it.
+    window.setUserPointer(core);
+    _ = window.setFramebufferSizeCallback(&onWindowResizeCallback);
+
+    const framebuffer_w: u32 = @intCast(window_size[0]);
+    const framebuffer_h: u32 = @intCast(window_size[1]);
+    if (framebuffer_w != options.window_width or framebuffer_h != options.window_height)
+        resizeWindow(core, framebuffer_w, framebuffer_h);
+
+    return core;
+}
+
+pub const BuildPipelineOptions = struct {
+    model_filename: []const u8,
+    texture_filename: []const u8,
+
+    bind_group_layout: types.BindGroupLayout,
+};
+
+pub fn buildPipeline(core: *Core, options: BuildPipelineOptions, io: std.Io) !void {
+    const device = core.device;
+    const queue = core.queue;
+    const allocator = core.allocator;
+
+    // Uniforms
+    const uniform_buffer = try device.createBuffer(.{
+        .size = 2 * uniform_stride,
+        .usage = .{ .copy_dst = true, .uniform = true },
+    });
+
+    const lighting_uniform_buffer = init: {
+        const lighting_uniform_buffer = try device.createBuffer(.{
+            .size = 2 * uniform_stride,
+            .usage = .{ .copy_dst = true, .uniform = true },
+        });
+        break :init lighting_uniform_buffer;
+    };
+
+    // Shader
+    const shader_module: wgpu.ShaderModule = try .init(device.device, .{ .wgsl = default.shader });
+    log.info("Default shader loaded", .{});
+
+    // Mesh
+    const file = try std.Io.Dir.cwd().openFile(io, options.model_filename, .{});
+    const file_length = try file.length(io);
+    var reader_buffer: [4096]u8 = undefined;
+    var reader = file.reader(io, &reader_buffer);
+    const vertex_file_data = try allocator.alloc(u8, file_length);
+    defer allocator.free(vertex_file_data);
+    try reader.interface.readSliceAll(vertex_file_data);
+
+    const mesh: Mesh = try .init(vertex_file_data, device, queue, allocator);
+    // Textures
+    const mip_level_count: u32 = 6;
+    const texture, const texture_view = try loadTextureFromFile(options.texture_filename, mip_level_count, device, allocator);
+    log.info("Texture loaded: \x1B[34m{s}", .{options.texture_filename});
+
+    const normal_texture_filename = "normals.jpg";
+    const normal_texture, const normal_texture_view = try loadTextureFromFile("normals.jpg", mip_level_count, device, allocator);
+    log.info("Normal map loaded: \x1B[34m{s}\x1B[0m", .{normal_texture_filename});
+
+    // Depth texture
+    const window_size = core.window.getFramebufferSize();
+    const depth_texture, const depth_texture_view = try initDepthTexture(
+        @intCast(window_size[0]),
+        @intCast(window_size[1]),
+        device,
+    );
+
+    const sampler = try device.createSampler(.{
+        .label = "My sampler",
+
+        // Address modes specify how the texture is
+        // supposed to be displayed out of its bounds
+        .address_mode_u = .clamp_to_edge,
+        .address_mode_v = .clamp_to_edge,
+        .address_mode_w = .clamp_to_edge,
+
+        .mag_filter = .linear,
+        .min_filter = .linear,
+        .mipmap_filter = .linear,
+        .lod_min_clamp = 0,
+        .lod_max_clamp = mip_level_count,
+        .compare = .undefined,
+        .max_anisotropy = 1,
+    });
+
+    // Binding
+    const bind_group_layout = try options.bind_group_layout.toApi(core.device, core.allocator);
+
+    const bind_thing: BindGroup = .{
+        .entries = &.{
+            .{
+                .resource = .{ .buffer = .{
+                    .buffer = uniform_buffer,
+                    .size = @sizeOf(Uniform),
+                } },
+            },
+            .{ .resource = .{ .texture = texture_view } },
+            .{ .resource = .{ .texture = normal_texture_view } },
+            .{ .resource = .{ .sampler = sampler } },
+            .{
+                .resource = .{ .buffer = .{
+                    .buffer = lighting_uniform_buffer,
+                    .size = @sizeOf(LightingUniform),
+                } },
+            },
+        },
+        .label = "Bind group",
+    };
+    const bind_group = try bind_thing.toApi(bind_group_layout, device, allocator);
+    log.info("Bind group created", .{});
+
+    // Render pipeline
+    const color_target: wgpu.RenderPipeline.ColorTargetState = .{
+        .format = core.surface_format,
+        .blend = .{},
+        .write_mask = .all,
+    };
+    const render_pipeline = try createRenderPipeline(color_target, shader_module, bind_group_layout, device);
+    log.info("Render pipeline created", .{});
+
+    core.pipeline = .{
+        .render_pipeline = render_pipeline,
+
+        .bind_group = bind_group,
+        .bind_group_layout = bind_group_layout,
+
+        .depth_texture = depth_texture,
+        .depth_texture_view = depth_texture_view,
+
+        .texture = texture,
+        .normal_texture = normal_texture,
+        .mesh = mesh,
+
+        .uniform_buffer = uniform_buffer,
+        .lighting_uniform_buffer = lighting_uniform_buffer,
+    };
+}
+
 pub fn deinit(self: *Core) void {
     self.device.deinit();
     self.queue.deinit();
     self.surface.deinit();
     self.window.destroy();
-    self.bind_group.deinit();
-    self.bind_group_layout.deinit();
-    self.render_pipeline.deinit();
+    self.pipeline.?.bind_group.deinit();
+    self.pipeline.?.bind_group_layout.deinit();
+    self.pipeline.?.render_pipeline.deinit();
 
-    self.mesh.deinit(self.allocator);
-    self.uniform_buffer.deinit();
+    self.pipeline.?.mesh.deinit(self.allocator);
+    self.pipeline.?.uniform_buffer.deinit();
 
-    self.texture.deinit();
-    self.depth_texture.deinit();
-    self.depth_texture_view.deinit();
+    self.pipeline.?.texture.deinit();
+    self.pipeline.?.depth_texture.deinit();
+    self.pipeline.?.depth_texture_view.deinit();
 
     stbi.deinit();
     self.allocator.destroy(self);
@@ -314,96 +331,101 @@ pub fn deinit(self: *Core) void {
 pub fn tick(core: *Core, scene_options: SceneOptions, ui_draw: ?UiDraw) !void {
     glfw.pollEvents();
 
-    // The resize callback fires during pollEvents and updates
-    // core.width/height, so the aspect ratio is fresh every frame.
-    const window_width_f: f32 = @floatFromInt(core.window.getSize()[0]);
-    const window_height_f: f32 = @floatFromInt(core.window.getSize()[1]);
-    const aspect_ratio = window_width_f / window_height_f;
-    const projection_transform = projectionTransform(
-        aspect_ratio,
-        scene_options.projection_transform.vertical_field_of_view,
-    );
-    const uniform: Uniform = .{
-        .model_tranform = modelTransform(
-            scene_options.model_transform.scale,
-            scene_options.model_transform.translation,
-            scene_options.model_transform.rotation_along_origin,
-        ),
-        .view_transform = scene_options.camera.viewTransform(),
-        .camera_world_position = scene_options.camera.position(),
-        .projection_transform = projection_transform,
-    };
-    core.queue.writeBuffer(Uniform, core.uniform_buffer, 0, &.{uniform});
+    if (core.pipeline) |pipeline| {
+        // The resize callback fires during pollEvents and updates
+        // core.width/height, so the aspect ratio is fresh every frame.
+        const window_width_f: f32 = @floatFromInt(core.window.getSize()[0]);
+        const window_height_f: f32 = @floatFromInt(core.window.getSize()[1]);
+        const aspect_ratio = window_width_f / window_height_f;
+        const projection_transform = projectionTransform(
+            aspect_ratio,
+            scene_options.projection_transform.vertical_field_of_view,
+        );
+        const uniform: Uniform = .{
+            .model_tranform = modelTransform(
+                scene_options.model_transform.scale,
+                scene_options.model_transform.translation,
+                scene_options.model_transform.rotation_along_origin,
+            ),
+            .view_transform = scene_options.camera.viewTransform(),
+            .camera_world_position = scene_options.camera.position(),
+            .projection_transform = projection_transform,
+        };
+        core.queue.writeBuffer(Uniform, pipeline.uniform_buffer, 0, &.{uniform});
 
-    const lighting_uniform: LightingUniform = .{
-        .directions = .{
-            vec4(scene_options.lighting.directions[0], 0),
-            vec4(scene_options.lighting.directions[1], 0),
-        },
-        .colors = .{
-            vec4(scene_options.lighting.colors[0], 1),
-            vec4(scene_options.lighting.colors[1], 1),
-        },
-        .hardness = scene_options.lighting.hardness,
-        .diffuse_strength = scene_options.lighting.diffuse_strength,
-        .specular_strength = scene_options.lighting.specular_strength,
-    };
-    core.queue.writeBuffer(
-        LightingUniform,
-        core.lighting_uniform_buffer,
-        0,
-        &.{lighting_uniform},
-    );
+        const lighting_uniform: LightingUniform = .{
+            .directions = .{
+                vec4(scene_options.lighting.directions[0], 0),
+                vec4(scene_options.lighting.directions[1], 0),
+            },
+            .colors = .{
+                vec4(scene_options.lighting.colors[0], 1),
+                vec4(scene_options.lighting.colors[1], 1),
+            },
+            .hardness = scene_options.lighting.hardness,
+            .diffuse_strength = scene_options.lighting.diffuse_strength,
+            .specular_strength = scene_options.lighting.specular_strength,
+        };
+        core.queue.writeBuffer(
+            LightingUniform,
+            pipeline.lighting_uniform_buffer,
+            0,
+            &.{lighting_uniform},
+        );
 
-    const target = try getNextSurfaceTextureView(core.surface) orelse return;
-    const encoder = try core.device.createCommandEncoder(.{ .label = "My command encoder" });
-    defer encoder.deinit();
+        const target = try getNextSurfaceTextureView(core.surface) orelse return;
+        const encoder = try core.device.createCommandEncoder(.{ .label = "My command encoder" });
+        defer encoder.deinit();
 
-    const color_attachment: wgpu.RenderPassEncoder.ColorAttachment = .{
-        .view = target.view,
-        .clear_value = color(background_color),
-        .load_op = .clear,
-        .store_op = .store,
-    };
+        const color_attachment: wgpu.RenderPassEncoder.ColorAttachment = .{
+            .view = target.view,
+            .clear_value = color(background_color),
+            .load_op = .clear,
+            .store_op = .store,
+        };
 
-    const render_pass = try encoder.beginRenderPass(.{
-        .color_attachments = &.{color_attachment},
-        .label = "My render pass",
-        .depth_stencil_attachment = .{
-            .view = core.depth_texture_view,
-            .depth_clear_value = 1,
-            .depth_load_op = .clear,
-            .depth_store_op = .store,
-            .depth_read_only = false,
-        },
-    });
+        const render_pass = try encoder.beginRenderPass(.{
+            .color_attachments = &.{color_attachment},
+            .label = "My render pass",
+            .depth_stencil_attachment = .{
+                .view = pipeline.depth_texture_view,
+                .depth_clear_value = 1,
+                .depth_load_op = .clear,
+                .depth_store_op = .store,
+                .depth_read_only = false,
+            },
+        });
 
-    render_pass.setPipeline(core.render_pipeline);
+        render_pass.setPipeline(pipeline.render_pipeline);
 
-    const vertex_buffer = core.mesh.buffer;
+        const vertex_buffer = pipeline.mesh.buffer;
 
-    render_pass.setVertexBuffer(0, vertex_buffer, 0, vertex_buffer.size);
+        render_pass.setVertexBuffer(0, vertex_buffer, 0, vertex_buffer.size);
 
-    render_pass.setBindGroup(0, core.bind_group, &.{0});
-    const vertex_count: u32 = @intCast(vertex_buffer.size / @sizeOf(Vertex));
-    render_pass.draw(vertex_count, 1, 0, 0);
+        render_pass.setBindGroup(0, pipeline.bind_group, &.{0});
+        const vertex_count: u32 = @intCast(vertex_buffer.size / @sizeOf(Vertex));
+        render_pass.draw(vertex_count, 1, 0, 0);
 
-    // Let the caller draw its UI inside this pass. Pass the actual target size:
-    // after a resize the window may report a size that does not match the
-    // surface texture we are rendering into yet.
-    if (ui_draw) |ui| ui.draw(ui.context, render_pass.encoder, target.width, target.height);
+        // Let the caller draw its UI inside this pass. Pass the actual target size:
+        // after a resize the window may report a size that does not match the
+        // surface texture we are rendering into yet.
+        if (ui_draw) |ui| ui.draw(ui.context, render_pass.encoder, target.width, target.height);
 
-    render_pass.end();
-    render_pass.deinit();
+        render_pass.end();
+        render_pass.deinit();
 
-    const command = try encoder.finish(.{ .label = "Command buffer" });
+        const command = try encoder.finish(.{ .label = "Command buffer" });
 
-    core.queue.submitCommands(&.{command});
+        core.queue.submitCommands(&.{command});
 
-    try core.surface.present();
+        try core.surface.present();
 
-    target.view.deinit();
-    _ = core.device.poll(false);
+        target.view.deinit();
+        _ = core.device.poll(false);
+    } else {
+        log.err("Build pipeline not built. Build one by calling \"context\".core.buildPipeline", .{});
+        unreachable;
+    }
 }
 
 fn createRenderPipeline(
@@ -488,14 +510,14 @@ fn resizeWindow(core: *Core, new_width: u32, new_height: u32) void {
         .usage = .{ .render_attachment = true },
     });
 
-    core.depth_texture.deinit();
-    core.depth_texture_view.deinit();
+    core.pipeline.?.depth_texture.deinit();
+    core.pipeline.?.depth_texture_view.deinit();
     const new_depth = initDepthTexture(new_width, new_height, core.device) catch |err| {
         log.err("resize: failed to recreate depth texture: {s}", .{@errorName(err)});
         return;
     };
-    core.depth_texture = new_depth.@"0";
-    core.depth_texture_view = new_depth.@"1";
+    core.pipeline.?.depth_texture = new_depth.@"0";
+    core.pipeline.?.depth_texture_view = new_depth.@"1";
 }
 
 fn onWindowResizeCallback(window: *Window, width: c_int, height: c_int) callconv(.c) void {

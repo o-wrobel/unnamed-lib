@@ -64,12 +64,14 @@ pub fn main(init: std.process.Init) !void {
     const window_height = 480;
 
     var ctx = try ul.init(.{
-        .model_filename = model_filename,
-        .texture_filename = texture_filename,
         .window_width = window_width,
         .window_height = window_height,
+    }, gpa);
+    try ctx.core.buildPipeline(.{
+        .texture_filename = texture_filename,
+        .model_filename = model_filename,
         .bind_group_layout = defaults.bind_group_layout,
-    }, gpa, io);
+    }, io);
 
     defer ctx.deinit();
     const keyboard = &ctx.input.keyboard;
@@ -78,7 +80,7 @@ pub fn main(init: std.process.Init) !void {
     // Imgui
     imgui.init(gpa);
     const swapchain_format: u32 = @intCast(@backingInt(ctx.core.surface_format));
-    const depth_format: u32 = @intCast(@backingInt(ctx.core.depth_texture.getFormat()));
+    const depth_format: u32 = @intCast(@backingInt(ctx.core.pipeline.?.depth_texture.getFormat()));
     imgui.backend.init(
         ctx.core.window,
         ctx.core.device.device,

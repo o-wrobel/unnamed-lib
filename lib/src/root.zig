@@ -20,8 +20,8 @@ delta_time: f32 = 0,
 
 const log = std.log.scoped(.UnnamedLib);
 
-pub fn init(options: Core.InitOptions, allocator: std.mem.Allocator, io: std.Io) !Context {
-    const core = try Core.init(options, allocator, io);
+pub fn init(options: Core.InitOptions, allocator: std.mem.Allocator) !Context {
+    const core = try Core.init(options, allocator);
     const input = try Input.init(core.window);
     log.info("Input system created", .{});
     const context: Context = .{
