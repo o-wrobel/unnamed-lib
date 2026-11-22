@@ -78,10 +78,10 @@ bind_group: wgpu.BindGroup,
 bind_group_layout: wgpu.BindGroupLayout,
 render_pipeline: wgpu.RenderPipeline,
 
-vertex_buffer: wgpu.Buffer,
-
 depth_texture: wgpu.Texture,
 depth_texture_view: wgpu.TextureView,
+
+mesh: Mesh,
 
 texture: wgpu.Texture,
 
@@ -117,8 +117,6 @@ pub fn init(options: InitOptions, allocator: Allocator, io: std.Io) !*Core {
         .uncaptured_error_callback = onUncapturedError,
     });
 
-    const vertices = try loadOBJ(model_filename, allocator, io);
-    defer allocator.free(vertices);
     log.info("Model loaded: \x1B[34m{s}", .{model_filename});
 
     log.info("Initializing GLFW", .{});
@@ -226,15 +224,15 @@ pub fn init(options: InitOptions, allocator: Allocator, io: std.Io) !*Core {
     const render_pipeline = try createRenderPipeline(color_target, shader_module, bind_group_layout, device);
     log.info("Render pipeline created", .{});
 
-    const vertex_buffer = init: {
-        const vertex_buffer = try device.createBuffer(.{
-            .size = vertices.len * @sizeOf(Vertex),
-            .usage = .{ .copy_dst = true, .vertex = true },
-        });
-        queue.writeBuffer(Vertex, vertex_buffer, 0, vertices);
-        break :init vertex_buffer;
-    };
-    log.info("Vertex buffer created", .{});
+    const file = try std.Io.Dir.cwd().openFile(io, model_filename, .{});
+    const file_length = try file.length(io);
+    var reader_buffer: [4096]u8 = undefined;
+    var reader = file.reader(io, &reader_buffer);
+    const vertex_file_data = try allocator.alloc(u8, file_length);
+    defer allocator.free(vertex_file_data);
+    try reader.interface.readSliceAll(vertex_file_data);
+
+    const mesh: Mesh = try .init(vertex_file_data, device, queue, allocator);
 
     core.* = .{
         .window = window,
@@ -246,7 +244,8 @@ pub fn init(options: InitOptions, allocator: Allocator, io: std.Io) !*Core {
         .bind_group = bind_group,
         .bind_group_layout = bind_group_layout,
         .render_pipeline = render_pipeline,
-        .vertex_buffer = vertex_buffer,
+
+        .mesh = mesh,
 
         .texture = texture,
         .depth_texture = depth_texture,
@@ -269,6 +268,29 @@ pub fn init(options: InitOptions, allocator: Allocator, io: std.Io) !*Core {
     return core;
 }
 
+pub const Mesh = struct {
+    vertices: []Vertex,
+    buffer: wgpu.Buffer,
+
+    pub fn init(data: []const u8, device: wgpu.Device, queue: wgpu.Queue, allocator: Allocator) !Mesh {
+        const vertices = try loadOBJ(data, allocator);
+        const vertex_buffer = try device.createBuffer(.{
+            .size = vertices.len * @sizeOf(Vertex),
+            .usage = .{ .copy_dst = true, .vertex = true },
+        });
+        queue.writeBuffer(Vertex, vertex_buffer, 0, vertices);
+        return .{
+            .buffer = vertex_buffer,
+            .vertices = vertices,
+        };
+    }
+
+    pub fn deinit(mesh: Mesh, allocator: Allocator) void {
+        mesh.buffer.deinit();
+        allocator.free(mesh.vertices);
+    }
+};
+
 pub fn deinit(self: *Core) void {
     self.device.deinit();
     self.queue.deinit();
@@ -278,7 +300,7 @@ pub fn deinit(self: *Core) void {
     self.bind_group_layout.deinit();
     self.render_pipeline.deinit();
 
-    self.vertex_buffer.deinit();
+    self.mesh.deinit(self.allocator);
     self.uniform_buffer.deinit();
 
     self.texture.deinit();
@@ -358,10 +380,12 @@ pub fn tick(core: *Core, scene_options: SceneOptions, ui_draw: ?UiDraw) !void {
 
     render_pass.setPipeline(core.render_pipeline);
 
-    render_pass.setVertexBuffer(0, core.vertex_buffer, 0, core.vertex_buffer.size);
+    const vertex_buffer = core.mesh.buffer;
+
+    render_pass.setVertexBuffer(0, vertex_buffer, 0, vertex_buffer.size);
 
     render_pass.setBindGroup(0, core.bind_group, &.{0});
-    const vertex_count: u32 = @intCast(core.vertex_buffer.size / @sizeOf(Vertex));
+    const vertex_count: u32 = @intCast(vertex_buffer.size / @sizeOf(Vertex));
     render_pass.draw(vertex_count, 1, 0, 0);
 
     // Let the caller draw its UI inside this pass. Pass the actual target size:
@@ -554,14 +578,8 @@ fn objToWorld(ptr: [*c]f32, i: usize) Vec3f {
     return .{ ptr[3 * i + 0], -ptr[3 * i + 2], ptr[3 * i + 1] };
 }
 
-pub fn loadOBJ(filename: []const u8, allocator: Allocator, io: std.Io) ![]Vertex {
-    const model_file = try std.Io.Dir.cwd().openFile(io, filename, .{});
-    const file_len = model_file.length(io) catch unreachable;
-    var file_reader = model_file.reader(io, &.{});
-    const text = try file_reader.interface.allocRemaining(allocator, .limited64(file_len + 1));
-    defer allocator.free(text);
-
-    const scene = try obj.loadFromMemory(text, .{});
+pub fn loadOBJ(data: []const u8, allocator: Allocator) ![]Vertex {
+    const scene = try obj.loadFromMemory(data, .{});
     const shape = (scene.shapes orelse unreachable)[0];
     const vertices = try allocator.alloc(Vertex, @intCast(shape.mesh.num_indices));
 
