@@ -39,6 +39,7 @@ pub fn build(b: *std.Build) void {
             .{ .module = types, .name = "types" },
         },
     });
+    types.addImport("defaults", defaults);
 
     const input = b.addModule("Input", .{
         .root_source_file = b.path("src/Input.zig"),

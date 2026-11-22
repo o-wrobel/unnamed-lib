@@ -22,6 +22,7 @@ const BindGroup = types.BindGroup;
 const Color = types.Color;
 const Image = types.Image;
 const Texture = types.Texture;
+const Mesh = types.Mesh;
 
 const default = @import("defaults");
 const Uniform = default.Uniform;
@@ -62,29 +63,6 @@ pub const InitOptions = struct {
 };
 
 const background_color: Color = .{ 0.1, 0.1, 0.1 };
-
-pub const Mesh = struct {
-    vertices: []Vertex,
-    buffer: wgpu.Buffer,
-
-    pub fn init(data: []const u8, device: wgpu.Device, queue: wgpu.Queue, allocator: Allocator) !Mesh {
-        const vertices = try loadOBJ(data, allocator);
-        const vertex_buffer = try device.createBuffer(.{
-            .size = vertices.len * @sizeOf(Vertex),
-            .usage = .{ .copy_dst = true, .vertex = true },
-        });
-        queue.writeBuffer(Vertex, vertex_buffer, 0, vertices);
-        return .{
-            .buffer = vertex_buffer,
-            .vertices = vertices,
-        };
-    }
-
-    pub fn deinit(mesh: Mesh, allocator: Allocator) void {
-        mesh.buffer.deinit();
-        allocator.free(mesh.vertices);
-    }
-};
 
 pub const Pipeline = struct {
     bind_group: wgpu.BindGroup,
@@ -181,16 +159,15 @@ pub fn init(options: InitOptions, allocator: Allocator) !*Core {
 }
 
 pub const BuildPipelineOptions = struct {
-    model_filename: []const u8,
+    mesh: Mesh,
     texture: Texture,
     normal_texture: Texture,
 
     bind_group_layout: types.BindGroupLayout,
 };
 
-pub fn buildPipeline(core: *Core, options: BuildPipelineOptions, io: std.Io) !void {
+pub fn buildPipeline(core: *Core, options: BuildPipelineOptions) !void {
     const device = core.device;
-    const queue = core.queue;
     const allocator = core.allocator;
 
     // Uniforms
@@ -212,15 +189,7 @@ pub fn buildPipeline(core: *Core, options: BuildPipelineOptions, io: std.Io) !vo
     log.info("Default shader loaded", .{});
 
     // Mesh
-    const file = try std.Io.Dir.cwd().openFile(io, options.model_filename, .{});
-    const file_length = try file.length(io);
-    var reader_buffer: [4096]u8 = undefined;
-    var reader = file.reader(io, &reader_buffer);
-    const vertex_file_data = try allocator.alloc(u8, file_length);
-    defer allocator.free(vertex_file_data);
-    try reader.interface.readSliceAll(vertex_file_data);
-
-    const mesh: Mesh = try .init(vertex_file_data, device, queue, allocator);
+    const mesh = options.mesh;
     // Textures
     const mip_level_count: u32 = 6;
 

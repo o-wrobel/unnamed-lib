@@ -10,6 +10,7 @@ const Window = glfw.Window;
 const types = @import("types");
 pub const Image = types.Image;
 pub const Texture = types.Texture;
+pub const Mesh = types.Mesh;
 
 const Core = @import("Core.zig");
 pub const SceneOptions = Core.SceneOptions;
@@ -130,4 +131,17 @@ pub fn loadTexture(context: *const Context, data: []const u8, options: TextureOp
     });
 
     return .{ .texture = texture, .view = texture_view };
+}
+
+pub fn loadMesh(context: *const Context, data: []const u8, comptime Vertex: type, allocator: std.mem.Allocator) !Mesh {
+    const vertices = try Core.loadOBJ(data, allocator);
+    const vertex_buffer = try context.core.device.createBuffer(.{
+        .size = vertices.len * @sizeOf(Vertex),
+        .usage = .{ .copy_dst = true, .vertex = true },
+    });
+    context.core.queue.writeBuffer(Vertex, vertex_buffer, 0, vertices);
+    return .{
+        .buffer = vertex_buffer,
+        .vertices = vertices,
+    };
 }

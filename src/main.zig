@@ -82,6 +82,15 @@ pub fn main(init: std.process.Init) !void {
     };
     defer gpa.free(normal_texture_file_data);
 
+    const mesh_file_data = init: {
+        const file = try std.Io.Dir.cwd().openFile(io, model_filename, .{});
+        const file_length = try file.length(io);
+        var reader_buffer: [4096]u8 = undefined;
+        var reader = file.reader(io, &reader_buffer);
+        break :init try reader.interface.readAllocAll(gpa, file_length);
+    };
+    defer gpa.free(mesh_file_data);
+
     var ctx = try ul.init(.{
         .window_width = window_width,
         .window_height = window_height,
@@ -90,12 +99,13 @@ pub fn main(init: std.process.Init) !void {
     const mip_level_count = 8;
     const texture = try ctx.loadTexture(texture_file_data, .{ .mip_level_count = mip_level_count }, gpa);
     const normal_texture = try ctx.loadTexture(normal_texture_file_data, .{ .mip_level_count = mip_level_count }, gpa);
+    const mesh = try ctx.loadMesh(mesh_file_data, defaults.Vertex, gpa);
     try ctx.core.buildPipeline(.{
         .texture = texture,
         .normal_texture = normal_texture,
-        .model_filename = model_filename,
+        .mesh = mesh,
         .bind_group_layout = defaults.bind_group_layout,
-    }, io);
+    });
 
     defer ctx.deinit();
     const keyboard = &ctx.input.keyboard;

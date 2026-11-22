@@ -1,8 +1,20 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const wgpu = @import("wgpu");
+const default = @import("defaults");
+const Vertex = default.Vertex;
 
 pub const Texture = @import("Texture.zig");
+
+pub const Mesh = struct {
+    vertices: []Vertex,
+    buffer: wgpu.Buffer,
+
+    pub fn deinit(mesh: Mesh, allocator: Allocator) void {
+        mesh.buffer.deinit();
+        allocator.free(mesh.vertices);
+    }
+};
 
 pub const Color = @Vector(3, f32);
 pub const Image = struct {
