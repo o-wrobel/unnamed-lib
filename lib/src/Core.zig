@@ -189,6 +189,7 @@ pub fn init(options: InitOptions, allocator: Allocator) !*Core {
 pub const BuildPipelineOptions = struct {
     model_filename: []const u8,
     texture: Texture,
+    normal_texture: Texture,
 
     bind_group_layout: types.BindGroupLayout,
 };
@@ -229,10 +230,6 @@ pub fn buildPipeline(core: *Core, options: BuildPipelineOptions, io: std.Io) !vo
     // Textures
     const mip_level_count: u32 = 6;
 
-    const normal_texture_filename = "normals.jpg";
-    const normal_texture, const normal_texture_view = try loadTextureFromFile("normals.jpg", mip_level_count, device, allocator);
-    log.info("Normal map loaded: \x1B[34m{s}\x1B[0m", .{normal_texture_filename});
-
     // Depth texture
     const window_size = core.window.getFramebufferSize();
     const depth_texture, const depth_texture_view = try initDepthTexture(
@@ -271,7 +268,7 @@ pub fn buildPipeline(core: *Core, options: BuildPipelineOptions, io: std.Io) !vo
                 } },
             },
             .{ .resource = .{ .texture = options.texture.view } },
-            .{ .resource = .{ .texture = normal_texture_view } },
+            .{ .resource = .{ .texture = options.normal_texture.view } },
             .{ .resource = .{ .sampler = sampler } },
             .{
                 .resource = .{ .buffer = .{
@@ -304,7 +301,7 @@ pub fn buildPipeline(core: *Core, options: BuildPipelineOptions, io: std.Io) !vo
         .depth_texture_view = depth_texture_view,
 
         .texture = options.texture.texture,
-        .normal_texture = normal_texture,
+        .normal_texture = options.normal_texture.texture,
         .mesh = mesh,
 
         .uniform_buffer = uniform_buffer,

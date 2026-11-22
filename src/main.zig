@@ -59,6 +59,7 @@ pub fn main(init: std.process.Init) !void {
     _ = args.next();
     const model_filename = if (args.next()) |f| f else "cylinder.obj";
     const texture_filename = if (args.next()) |f| f else "texture.jpg";
+    const normal_texture_filename = if (args.next()) |f| f else "normals.jpg";
 
     const window_width = 640;
     const window_height = 480;
@@ -70,15 +71,28 @@ pub fn main(init: std.process.Init) !void {
         var reader = file.reader(io, &reader_buffer);
         break :init try reader.interface.readAllocAll(gpa, file_length);
     };
+    defer gpa.free(texture_file_data);
+
+    const normal_texture_file_data = init: {
+        const file = try std.Io.Dir.cwd().openFile(io, normal_texture_filename, .{});
+        const file_length = try file.length(io);
+        var reader_buffer: [4096]u8 = undefined;
+        var reader = file.reader(io, &reader_buffer);
+        break :init try reader.interface.readAllocAll(gpa, file_length);
+    };
+    defer gpa.free(normal_texture_file_data);
 
     var ctx = try ul.init(.{
         .window_width = window_width,
         .window_height = window_height,
     }, gpa);
 
-    const texture = try ctx.loadTexture(texture_file_data, gpa);
+    const mip_level_count = 8;
+    const texture = try ctx.loadTexture(texture_file_data, .{ .mip_level_count = mip_level_count }, gpa);
+    const normal_texture = try ctx.loadTexture(normal_texture_file_data, .{ .mip_level_count = mip_level_count }, gpa);
     try ctx.core.buildPipeline(.{
         .texture = texture,
+        .normal_texture = normal_texture,
         .model_filename = model_filename,
         .bind_group_layout = defaults.bind_group_layout,
     }, io);

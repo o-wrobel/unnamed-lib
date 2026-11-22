@@ -52,20 +52,31 @@ pub fn tick(context: *Context, scene_options: SceneOptions, ui_draw: ?UiDraw) !v
     context.input.update(context.core.window);
 }
 
-pub fn loadTexture(context: *const Context, data: []const u8, allocator: std.mem.Allocator) !Texture {
+pub const TextureOptions = struct {
+    format: wgpu.Texture.Format = .rgba8_unorm,
+    dimension: wgpu.Texture.Dimension = .@"2d",
+    mip_level_count: u32 = 1,
+    sample_count: u32 = 1,
+    usage: wgpu.Texture.Usage = .{
+        .texture_binding = true,
+        .copy_dst = true,
+    },
+};
+
+pub fn loadTexture(context: *const Context, data: []const u8, options: TextureOptions, allocator: std.mem.Allocator) !Texture {
     const channels = 4;
-    const mip_level_count = 8;
+    const mip_level_count = options.mip_level_count;
     const device = context.core.device;
     var loaded_image = try stbi.Image.loadFromMemory(data, channels);
     defer loaded_image.deinit();
 
     const texture_desc: wgpu.Texture.Descriptor = .{
-        .dimension = .@"2d",
-        .format = .rgba8_unorm,
+        .dimension = options.dimension,
+        .format = options.format,
         .mip_level_count = mip_level_count,
-        .sample_count = 1,
+        .sample_count = options.sample_count,
         .size = .{ .width = loaded_image.width, .height = loaded_image.height },
-        .usage = .{ .texture_binding = true, .copy_dst = true },
+        .usage = options.usage,
     };
     const texture = try device.createTexture(texture_desc);
 
