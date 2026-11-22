@@ -2,6 +2,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const wgpu = @import("wgpu");
 
+pub const Texture = @import("Texture.zig");
+
 pub const Color = @Vector(3, f32);
 pub const Image = struct {
     pixels: [][4]u8,
@@ -12,8 +14,6 @@ pub const Image = struct {
         allocator.free(self.pixels);
     }
 };
-
-pub const TextureAndView = struct { wgpu.Texture, wgpu.TextureView };
 
 pub const ShaderVisibility = struct {
     vertex: bool = false,

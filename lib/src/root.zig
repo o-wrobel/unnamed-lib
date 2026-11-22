@@ -9,9 +9,9 @@ const Window = glfw.Window;
 
 const types = @import("types");
 pub const Image = types.Image;
+pub const Texture = types.Texture;
 
 const Core = @import("Core.zig");
-const Texture = Core.Texture;
 pub const SceneOptions = Core.SceneOptions;
 pub const UiDraw = Core.UiDraw;
 pub const Input = @import("Input");
@@ -64,7 +64,7 @@ pub const TextureOptions = struct {
 };
 
 pub fn loadTexture(context: *const Context, data: []const u8, options: TextureOptions, allocator: std.mem.Allocator) !Texture {
-    const channels = 4;
+    const channels = 4; // TODO: replace this with a switch on format
     const mip_level_count = options.mip_level_count;
     const device = context.core.device;
     var loaded_image = try stbi.Image.loadFromMemory(data, channels);
