@@ -6,6 +6,12 @@ pub const Window = glfw.Window;
 const obj = @import("tinyobj");
 const stbi = @import("stbi");
 const wgpu = @import("wgpu");
+pub const TextureHandle = wgpu.Texture;
+pub const TextureViewHandle = wgpu.TextureView;
+pub const Texture = struct {
+    texture: Core.TextureHandle,
+    view: Core.TextureViewHandle,
+};
 
 const math = @import("math");
 const normalize = math.normalize;
@@ -182,7 +188,7 @@ pub fn init(options: InitOptions, allocator: Allocator) !*Core {
 
 pub const BuildPipelineOptions = struct {
     model_filename: []const u8,
-    texture_filename: []const u8,
+    texture: Texture,
 
     bind_group_layout: types.BindGroupLayout,
 };
@@ -222,8 +228,6 @@ pub fn buildPipeline(core: *Core, options: BuildPipelineOptions, io: std.Io) !vo
     const mesh: Mesh = try .init(vertex_file_data, device, queue, allocator);
     // Textures
     const mip_level_count: u32 = 6;
-    const texture, const texture_view = try loadTextureFromFile(options.texture_filename, mip_level_count, device, allocator);
-    log.info("Texture loaded: \x1B[34m{s}", .{options.texture_filename});
 
     const normal_texture_filename = "normals.jpg";
     const normal_texture, const normal_texture_view = try loadTextureFromFile("normals.jpg", mip_level_count, device, allocator);
@@ -266,7 +270,7 @@ pub fn buildPipeline(core: *Core, options: BuildPipelineOptions, io: std.Io) !vo
                     .size = @sizeOf(Uniform),
                 } },
             },
-            .{ .resource = .{ .texture = texture_view } },
+            .{ .resource = .{ .texture = options.texture.view } },
             .{ .resource = .{ .texture = normal_texture_view } },
             .{ .resource = .{ .sampler = sampler } },
             .{
@@ -299,7 +303,7 @@ pub fn buildPipeline(core: *Core, options: BuildPipelineOptions, io: std.Io) !vo
         .depth_texture = depth_texture,
         .depth_texture_view = depth_texture_view,
 
-        .texture = texture,
+        .texture = options.texture.texture,
         .normal_texture = normal_texture,
         .mesh = mesh,
 
@@ -643,7 +647,7 @@ pub fn loadOBJ(data: []const u8, allocator: Allocator) ![]Vertex {
     return vertices;
 }
 
-fn createMipMap(previous_image: Image, allocator: Allocator) !Image {
+pub fn createMipMap(previous_image: Image, allocator: Allocator) !Image {
     const width = previous_image.width / 2;
     const height = previous_image.height / 2;
     const pixels = try allocator.alloc([4]u8, width * height);

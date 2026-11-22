@@ -63,12 +63,22 @@ pub fn main(init: std.process.Init) !void {
     const window_width = 640;
     const window_height = 480;
 
+    const texture_file_data = init: {
+        const file = try std.Io.Dir.cwd().openFile(io, texture_filename, .{});
+        const file_length = try file.length(io);
+        var reader_buffer: [4096]u8 = undefined;
+        var reader = file.reader(io, &reader_buffer);
+        break :init try reader.interface.readAllocAll(gpa, file_length);
+    };
+
     var ctx = try ul.init(.{
         .window_width = window_width,
         .window_height = window_height,
     }, gpa);
+
+    const texture = try ctx.loadTexture(texture_file_data, gpa);
     try ctx.core.buildPipeline(.{
-        .texture_filename = texture_filename,
+        .texture = texture,
         .model_filename = model_filename,
         .bind_group_layout = defaults.bind_group_layout,
     }, io);
