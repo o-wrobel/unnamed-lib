@@ -5,3 +5,11 @@ zig-out
 zig-pkg
 imgui.ini
 t
+
+# Devenv
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+
+# pre-commit
+.pre-commit-config.yaml
